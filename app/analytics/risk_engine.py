@@ -1,3 +1,4 @@
+import logging
 from datetime import datetime, timedelta, timezone
 
 from sqlalchemy import select, func
@@ -20,7 +21,11 @@ from app.analytics.hardware_rules import (
 )
 
 
+from app.analytics.ml_service import assess_workload, unavailable
+
+
 METHOD_VERSION = "rules-1.2"
+logger = logging.getLogger(__name__)
 
 
 def nested_value(data, *keys):
@@ -532,6 +537,19 @@ def evaluate_asset(
             {"confirmed_incidents": confirmed_incidents}
         )
 
+    # Model errors must not prevent collection of ordinary rule-based risks.
+    try:
+        with db.begin_nested():
+            ml_finding = assess_workload(
+                db, agent.id if agent else None, now, fast_fresh
+            )
+    except Exception as error:
+        logger.warning("Workload model unavailable: %s", type(error).__name__)
+        ml_finding = unavailable("MODEL_ERROR")
+
+    rule(**ml_finding)
+    ml_scored = ml_finding["evidence"]["scored"]
+
     # Partial evidence can establish a preliminary LOW risk for the
     # observed core checks, but not confirm unmeasured hardware is healthy.
     missing = [code for code, state in states.items() if state == "UNKNOWN"]
@@ -561,8 +579,8 @@ def evaluate_asset(
     assessment = RiskAssessment(
         asset_id=asset.id,
         risk_level=risk_level,
-        method="RULE_BASED",
-        method_version=METHOD_VERSION,
+        method="HYBRID" if ml_scored else "RULE_BASED",
+        method_version="hybrid-1.0" if ml_scored else METHOD_VERSION,
         reasons=reasons,
         coverage=coverage,
         observation_start=history_start,

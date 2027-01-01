@@ -645,7 +645,14 @@ def get_analytics_report(db: Session):
 
         "evaluation": {
             "status": "NOT_EVALUATED",
-            "trained_ml_model": None,
+            "trained_ml_model": (
+                "Isolation Forest (per-device workload baseline)"
+                if any(method == "HYBRID" for method, _, _ in methods)
+                else None
+            ),
+            "hybrid_assessments": sum(
+                count for method, _, count in methods if method == "HYBRID"
+            ),
             "precision": None,
             "recall": None,
             "f1_score": None,
