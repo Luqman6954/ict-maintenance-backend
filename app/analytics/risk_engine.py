@@ -12,7 +12,10 @@ from app.models.risk_assessment import RiskAssessment
 from app.models.risk_alert import RiskAlert
 
 
-METHOD_VERSION = "rules-1.0"
+from app.analytics.assessment_policy import classify_assessment
+
+
+METHOD_VERSION = "rules-1.1"
 
 
 def nested_value(data, *keys):
@@ -357,7 +360,25 @@ def evaluate_asset(
 
     else:
 
-        rule("SMART_FAILURE", "UNKNOWN", {})
+        rule(
+            "SMART_FAILURE", "UNKNOWN",
+            {
+                "health_telemetry_fresh": health_fresh,
+                "disks_reported": len(storage),
+                "checked_disks": sum(
+                    result is True or result is False
+                    for result in smart_results
+                ),
+                "unavailable_disk_checks": [
+                    {
+                        "device": nested_value(disk, "storage", "device"),
+                        "status": nested_value(disk, "smart_health", "status"),
+                    }
+                    for disk, result in zip(storage, smart_results)
+                    if result is None
+                ],
+            }
+        )
 
     # Recorded system errors.
     event_count = db.scalar(
@@ -431,33 +452,31 @@ def evaluate_asset(
             {"confirmed_incidents": confirmed_incidents}
         )
 
-    # Overall risk assessment.
-    if any(
-        reason["risk_level"] == "HIGH"
-        for reason in reasons
-    ):
+    # Partial evidence can establish a preliminary LOW risk for the
+    # observed core checks, but not confirm unmeasured hardware is healthy.
+    missing = [code for code, state in states.items() if state == "UNKNOWN"]
+    previous_alerts = []
 
-        risk_level = "HIGH"
+    if missing:
+        previous_alerts = [
+            {
+                "reason_code": alert.reason_code,
+                "risk_level": alert.risk_level,
+                "title": alert.title,
+            }
+            for alert in db.scalars(
+                select(RiskAlert).where(
+                    RiskAlert.asset_id == asset.id,
+                    RiskAlert.cleared_at.is_(None),
+                    RiskAlert.reason_code.in_(missing),
+                )
+            ).all()
+        ]
 
-    elif reasons:
-
-        risk_level = "MEDIUM"
-
-    elif all(
-        states.get(code) == "CLEAR"
-        for code in (
-            "HIGH_CPU_USAGE",
-            "HIGH_MEMORY_USAGE",
-            "LOW_DISK_CAPACITY",
-            "SMART_FAILURE"
-        )
-    ):
-
-        risk_level = "LOW"
-
-    else:
-
-        risk_level = "UNKNOWN"
+    risk_level, summary = classify_assessment(
+        states, reasons, previous_alerts
+    )
+    coverage["assessment_summary"] = summary
 
     assessment = RiskAssessment(
         asset_id=asset.id,

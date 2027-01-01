@@ -172,3 +172,68 @@ def test_sustained_cpu_usage(
         and alert["asset_id"] == asset_id
         for alert in response.json()["items"]
     )
+
+
+def test_low_risk_with_partial_smart_coverage(
+    client, db, enrolled_agent, admin_headers
+):
+    asset_id = enrolled_agent["asset_id"]
+    now = datetime.now(timezone.utc)
+
+    for index in range(7):
+        response = client.post(
+            "/api/v1/telemetry",
+            headers=enrolled_agent["headers"],
+            json={
+                "telemetry_type": "fast",
+                "data": {
+                    "collected_at": (
+                        now - timedelta(seconds=180 - index * 30)
+                    ).isoformat(),
+                    "cpu": {"usage_percent": 22.67},
+                    "memory": {"ram": {"usage_percent": 66}},
+                    "disk_capacity": [
+                        {"device": "C:", "usage_percent": 37.8}
+                    ],
+                },
+            },
+        )
+        assert response.status_code in (200, 201), response.text
+
+    response = client.post(
+        "/api/v1/telemetry",
+        headers=enrolled_agent["headers"],
+        json={
+            "telemetry_type": "health",
+            "data": {
+                "collected_at": now.isoformat(),
+                "battery_health": None,
+                "storage_health": [
+                    {
+                        "storage": {"device": "PhysicalDrive0"},
+                        "smart_health": {
+                            "device": "PhysicalDrive0",
+                            "status": "unsupported",
+                            "smart_passed": None,
+                        },
+                    }
+                ],
+            },
+        },
+    )
+    assert response.status_code in (200, 201), response.text
+
+    run_assessment(db, asset_id)
+
+    response = client.get(
+        f"/api/v1/assets/{asset_id}/risk",
+        headers=admin_headers,
+    )
+    assert response.status_code == 200
+    body = response.json()
+    assert body["risk_level"] == "LOW"
+    coverage = body["assessment"]["coverage"]
+    assert coverage["SMART_FAILURE"]["state"] == "UNKNOWN"
+    summary = coverage["assessment_summary"]
+    assert summary["quality"] == "PARTIAL"
+    assert "SMART_FAILURE" in summary["unassessed_checks"]
