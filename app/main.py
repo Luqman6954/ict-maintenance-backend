@@ -5,7 +5,10 @@ from app.db.session import engine
 
 from fastapi import FastAPI
 
+from app.analytics.runtime import lifespan
+
 app = FastAPI(
+    lifespan=lifespan,
     title="ICT Maintenance Management System",
     description="Intelligent Proactive ICT Maintenance Backend",
     version="1.0.0"
