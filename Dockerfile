@@ -1,3 +1,11 @@
+FROM node:22-bookworm-slim AS frontend-build
+WORKDIR /frontend
+COPY frontend/package.json frontend/package-lock.json ./
+RUN npm ci
+COPY frontend/index.html frontend/tsconfig.json frontend/vite.config.ts ./
+COPY frontend/src/ src/
+RUN npm run build -- --base=/app/
+
 FROM python:3.14-slim
 
 ENV PYTHONDONTWRITEBYTECODE=1
@@ -16,6 +24,8 @@ COPY --chown=appuser:appuser app/ app/
 COPY --chown=appuser:appuser alembic/ alembic/
 COPY --chown=appuser:appuser scripts/ scripts/
 COPY --chown=appuser:appuser alembic.ini .
+
+COPY --from=frontend-build --chown=appuser:appuser /frontend/dist/ app/web_dist/
 
 USER appuser
 

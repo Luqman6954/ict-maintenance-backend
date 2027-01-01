@@ -141,3 +141,13 @@ app.include_router(
     registrations_router,
     prefix="/api/v1"
 )
+
+
+# Serve the compiled React application on the same origin as the API.
+# Source-only development and backend tests work without the build directory.
+from pathlib import Path
+from fastapi.staticfiles import StaticFiles
+
+frontend_dist = Path(__file__).resolve().parent / "web_dist"
+if (frontend_dist / "index.html").is_file():
+    app.mount("/app", StaticFiles(directory=frontend_dist, html=True), name="frontend")

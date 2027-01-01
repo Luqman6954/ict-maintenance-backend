@@ -12,3 +12,8 @@ tests/
 *.backup*
 *.dump
 *.sql
+
+frontend/node_modules/
+frontend/dist/
+frontend/.env*
+app/web_dist/
