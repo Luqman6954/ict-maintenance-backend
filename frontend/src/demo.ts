@@ -34,7 +34,30 @@ export async function demoRequest(raw:string,method='GET',data:any={}):Promise<a
  if(path==='/health')return{status:'healthy',database:'demo'};
  if(path==='/auth/me')return users[0];
  if(area==='dashboard')return{total_assets:assets.length,active_assets:assets.filter(a=>a.status==='ACTIVE').length,online_agents:agents.filter(a=>a.status==='ONLINE').length,open_alerts:alerts.filter(a=>a.status==='OPEN').length,open_incidents:incidents.filter(a=>a.status!=='RESOLVED').length,pending_tasks:tasks.filter(a=>['PENDING','IN_PROGRESS'].includes(a.status)).length,risk_distribution:assets.reduce((acc,a)=>{acc[risk(a.id).risk_level]++;return acc},{LOW:0,MEDIUM:0,HIGH:0,UNKNOWN:0})};
- if(area==='reports')return key==='maintenance'?{total_incidents:incidents.length,total_tasks:tasks.length,completed_tasks:tasks.filter(t=>t.status==='COMPLETED').length,confirmed_faults:0,incidents_by_severity:{HIGH:1,MEDIUM:1}}:key==='monitoring'?{total_agents:agents.length,online_agents:agents.filter(a=>a.status==='ONLINE').length,collection_reliability_percent:null,note:'Demo data; no reliability evaluation'}:{method:'RULE_BASED',method_version:'rules-1.0',evaluation_status:'NOT_EVALUATED',metrics:null,limitations:'Synthetic interface preview only.'};
+ if(area==='reports'){
+  const asset_id=p.get('asset_id')||null;
+  const end=p.get('end')||now(), start=p.get('start')||date(key==='maintenance'?43200:1440);
+  const period={start,end};
+  const scope=(items:any[])=>items.filter(x=>!asset_id||x.asset_id===asset_id);
+  const inPeriod=(t:any)=>!!t&&new Date(t).getTime()>=new Date(start).getTime()&&new Date(t).getTime()<=new Date(end).getTime();
+  const counts=(items:any[],get:(x:any)=>string)=>items.reduce((acc,x)=>{const k=get(x);acc[k]=(acc[k]||0)+1;return acc;},{} as Record<string,number>);
+  if(key==='maintenance'){
+   const incidentScope=scope(incidents), taskScope=scope(tasks);
+   const reported=incidentScope.filter(x=>inPeriod(x.reported_at)), created=taskScope.filter(x=>inPeriod(x.created_at||date(120)));
+   const resolved=incidentScope.filter(x=>x.status==='RESOLVED'&&inPeriod(x.resolved_at||x.updated_at));
+   const completed=taskScope.filter(x=>x.status==='COMPLETED'&&inPeriod(x.completed_at||x.updated_at));
+   return {asset_id,period,incidents:{reported:reported.length,resolved:resolved.length,confirmed_faults:resolved.filter(x=>x.fault_confirmed===true).length,by_current_status:counts(reported,x=>x.status)},maintenance_tasks:{created:created.length,completed:completed.length,confirmed_faults:completed.filter(x=>x.fault_confirmed===true).length,by_current_status:counts(created,x=>x.status)},recurring_confirmed_faults:[],data_note:'Simulated maintenance records. These counts are not validated prediction outcomes.'};
+  }
+  if(key==='monitoring'){
+   const scoped=scope(agents);
+   const demoSamples=(kind:string)=>scoped.filter(g=>!g.revoked_at).flatMap(g=>Array.from({length:kind==='fast'?30:3},(_,i)=>sample(g.asset_id,kind==='fast'?i:i*20,kind))).filter(x=>inPeriod(x.collected_at));
+   const fast=demoSamples('fast'), health=demoSamples('health');
+   const summary=(items:any[])=>{const dates=items.map(x=>x.collected_at).sort();return {samples:items.length,first_sample:dates[0]||null,last_sample:dates.at(-1)||null}};
+   return {asset_id,period,agents_by_current_status:counts(scoped,x=>x.status),telemetry:{fast:summary(fast),health:summary(health)},missing_metric_samples:{missing_cpu:0,missing_memory:0,missing_disk_capacity:fast.length,missing_battery_health:0,missing_smart:health.filter(x=>x.data?.storage_health?.[0]?.smart_health?.smart_passed==null).length},configured_intervals_seconds:{fast:30,health:600,heartbeat:60},collection_reliability_percent:null,reliability_note:'Simulated data; no historical uptime evaluation.'};
+  }
+  const current=counts(assets.filter(a=>a.status!=='RETIRED'),a=>risk(a.id).risk_level);
+  return {total_assessments:assets.filter(a=>a.status!=='RETIRED').length,historical_risk_distribution:current,current_asset_risk_distribution:current,methods:[{method:'RULE_BASED',version:'rules-1.0',assessment_count:assets.filter(a=>a.status!=='RETIRED').length}],alerts:{total:alerts.length,by_status:counts(alerts,x=>x.status)},recorded_confirmed_incidents:incidents.filter(x=>x.fault_confirmed===true&&x.status==='RESOLVED').length,evaluation:{status:'NOT_EVALUATED',trained_ml_model:null,precision:null,recall:null,f1_score:null,limitation:'Synthetic interface preview only. Predictive accuracy has not been evaluated.'}};
+ }
  if(area==='assets'){
   if(!key)return method==='POST'?mutate(assets,'',method,data,{status:'ACTIVE'}):list(assets,p);
   const a=assets.find(x=>x.id===key);if(!a)throw Error('Asset not found');
