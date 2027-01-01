@@ -15,7 +15,12 @@ from app.models.risk_alert import RiskAlert
 from app.analytics.assessment_policy import classify_assessment
 
 
-METHOD_VERSION = "rules-1.1"
+from app.analytics.hardware_rules import (
+    native_storage_rules, cpu_temperature_rule, battery_trend_rule,
+)
+
+
+METHOD_VERSION = "rules-1.2"
 
 
 def nested_value(data, *keys):
@@ -234,6 +239,14 @@ def evaluate_asset(
         else:
             rule(code, "CLEAR", evidence)
 
+    # Temperature evidence is only accepted when a collector actually
+    # reports CPU temperature. No substitution of ACPI zone readings.
+    rule(**cpu_temperature_rule(
+        [(sample.collected_at, nested_value(sample.payload, "cpu", "temperature_celsius"))
+         for sample in fast_samples],
+        fast_fresh,
+    ))
+
     # Battery degradation.
     battery_health = (
         nested_value(
@@ -274,6 +287,37 @@ def evaluate_asset(
             "CLEAR",
             {"health_percent": battery_health}
         )
+
+    # Compare multiple recent readings with an older baseline, using
+    # the same reported capacity units/design capacity and agent.
+    # No trend is inferred from a single reading.
+    recent_battery = []
+    baseline_battery = []
+    battery = latest_health.payload.get("battery_health") if health_fresh else None
+    if isinstance(battery, dict):
+        design = battery.get("design_capacity")
+        unit = battery.get("capacity_unit")
+        if isinstance(design, (int, float)) and design > 0 and unit:
+            for group, lower, upper in (
+                (recent_battery, now - timedelta(hours=1), now),
+                (baseline_battery, history_start, now - timedelta(hours=25)),
+            ):
+                samples = db.scalars(
+                    select(TelemetrySample).where(
+                        TelemetrySample.agent_id == agent.id,
+                        TelemetrySample.telemetry_type == "health",
+                        TelemetrySample.collected_at >= lower,
+                        TelemetrySample.collected_at <= upper,
+                    ).order_by(TelemetrySample.collected_at.desc()).limit(24)
+                ).all()
+                for sample in samples:
+                    observed = sample.payload.get("battery_health")
+                    if (isinstance(observed, dict)
+                        and observed.get("design_capacity") == design
+                        and observed.get("capacity_unit") == unit):
+                        group.append((sample.collected_at, observed.get("health_percent")))
+
+    rule(**battery_trend_rule(recent_battery, baseline_battery, health_fresh))
 
     # Storage capacity.
     disks = (
@@ -379,6 +423,42 @@ def evaluate_asset(
                 ],
             }
         )
+
+    # Independent native diagnostics. A Windows health result never
+    # replaces an actual SMART test or sets SMART_FAILURE to CLEAR.
+    for finding in native_storage_rules(storage):
+        rule(**finding)
+
+    # Storage-specific errors from the Windows System log.
+    storage_sources = (
+        "disk", "ntfs", "microsoft-windows-ntfs", "storahci", "stornvme",
+        "storport", "microsoft-windows-storage-storport",
+        "microsoft-windows-storage-classpnp", "iastora", "iastorac", "iastorvd",
+    )
+    storage_errors = db.scalar(
+        select(func.count())
+        .select_from(SystemEvent)
+        .join(Agent, Agent.id == SystemEvent.agent_id)
+        .where(
+            Agent.asset_id == asset.id,
+            func.lower(SystemEvent.source).in_(storage_sources),
+            SystemEvent.severity.in_(["ERROR", "CRITICAL"]),
+            SystemEvent.occurred_at >= history_start,
+            SystemEvent.occurred_at <= now,
+        )
+    )
+    if storage_errors >= 2:
+        rule(
+            "RECURRING_STORAGE_ERRORS", "TRIGGERED",
+            {"reported_errors": storage_errors, "window_days": 7},
+            "MEDIUM",
+            "Repeated storage-related system errors",
+            "Multiple storage or file-system errors were recorded in the system log.",
+            "Inspect the system events, storage devices and controller; verify backups.",
+        )
+    else:
+        rule("RECURRING_STORAGE_ERRORS", "UNKNOWN",
+             {"reported_errors": storage_errors, "window_days": 7})
 
     # Recorded system errors.
     event_count = db.scalar(

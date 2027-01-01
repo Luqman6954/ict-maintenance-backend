@@ -237,3 +237,50 @@ def test_low_risk_with_partial_smart_coverage(
     summary = coverage["assessment_summary"]
     assert summary["quality"] == "PARTIAL"
     assert "SMART_FAILURE" in summary["unassessed_checks"]
+
+
+def test_native_windows_health_ingestion_and_risk(
+    client, db, enrolled_agent, admin_headers
+):
+    asset_id = enrolled_agent["asset_id"]
+    response = client.post(
+        "/api/v1/telemetry",
+        headers=enrolled_agent["headers"],
+        json={
+            "telemetry_type": "health",
+            "data": {
+                "collected_at": datetime.now(timezone.utc).isoformat(),
+                "battery_health": None,
+                "storage_health": [{
+                    "storage": {"device": "PhysicalDrive0"},
+                    "smart_health": {
+                        "device": "PhysicalDrive0",
+                        "status": "unsupported",
+                    },
+                    "native_health": {
+                        "source": "WINDOWS_STORAGE",
+                        "status": "collected",
+                        "health_status": "UNHEALTHY",
+                        "counter_status": "collected",
+                        "read_errors_uncorrected": 3,
+                        "write_errors_uncorrected": 0,
+                        "wear_percent": 94,
+                    },
+                }],
+            },
+        },
+    )
+    assert response.status_code in (200, 201), response.text
+    run_assessment(db, asset_id)
+    response = client.get(
+        f"/api/v1/assets/{asset_id}/risk",
+        headers=admin_headers,
+    )
+    body = response.json()
+    assert response.status_code == 200
+    assert body["risk_level"] == "HIGH"
+    coverage = body["assessment"]["coverage"]
+    assert coverage["SMART_FAILURE"]["state"] == "UNKNOWN"
+    assert coverage["WINDOWS_DISK_HEALTH"]["state"] == "TRIGGERED"
+    assert coverage["STORAGE_UNCORRECTED_ERRORS"]["state"] == "TRIGGERED"
+    assert coverage["STORAGE_WEAR"]["state"] == "TRIGGERED"

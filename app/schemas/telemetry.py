@@ -187,10 +187,25 @@ class SMARTHealth(MetricModel):
     status: Text | None = None
 
 
+class NativeStorageHealth(MetricModel):
+
+    source: Literal["WINDOWS_STORAGE"]
+    status: Literal["collected", "unavailable"] | None = None
+    health_status: Literal["HEALTHY", "WARNING", "UNHEALTHY"] | None = None
+    counter_status: Literal["collected", "unavailable"] | None = None
+    operational_status: list[Text] | None = Field(default=None, max_length=32)
+    temperature_celsius: float | None = None
+    power_on_hours: Counter | None = None
+    wear_percent: NonNegative | None = None
+    read_errors_uncorrected: Counter | None = None
+    write_errors_uncorrected: Counter | None = None
+
+
 class StorageHealth(MetricModel):
 
     storage: StorageInfo
     smart_health: SMARTHealth | None = None
+    native_health: NativeStorageHealth | None = None
 
 
 class FastTelemetry(MetricModel):
