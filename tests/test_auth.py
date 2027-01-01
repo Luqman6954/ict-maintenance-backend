@@ -18,7 +18,7 @@ def test_endpoint_inventory(client):
         )
     ]
 
-    assert len(application) == 41
+    assert len(application) == 45
 
 
 def test_health(client):

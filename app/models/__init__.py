@@ -10,3 +10,6 @@ from app.models.incident import Incident
 from app.models.maintenance_task import MaintenanceTask
 from app.models.risk_assessment import RiskAssessment
 from app.models.risk_alert import RiskAlert
+
+from app.models.registration_request import RegistrationRequest
+

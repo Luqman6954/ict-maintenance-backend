@@ -133,3 +133,11 @@ app.include_router(
     reports_router,
     prefix="/api/v1"
 )
+
+
+from app.api.v1.registrations import router as registrations_router
+
+app.include_router(
+    registrations_router,
+    prefix="/api/v1"
+)
